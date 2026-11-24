@@ -21,6 +21,7 @@
 #include "bbport_frame_rate.h"
 #include "bbport_guest_guards.h"
 #include "bbport_lantern_hooks.h"
+#include "bbport_settings.h"
 
 extern "C" {
 void guest_cpu_code(uintptr_t, size_t) {}
@@ -31,6 +32,10 @@ int guest_cpu_hook_slot(uintptr_t, size_t, GuestHookEx, void*) { return 1; }
 int runtime_memory_is_mapped(uintptr_t, uint64_t) { return 0; }
 }
 bool BbSubmitFxInitZero(std::uint64_t, std::uint32_t) { return false; }
+BbSettings::Values& BbSettings::Get() {  // bbport_lantern_hooks reads the live graphics settings (defaults here)
+    static BbSettings::Values values;
+    return values;
+}
 extern "C" {
 std::uint64_t runtime_disabled_optimizations = 0;  // bbport_toggles.h (the frame rate's cloth reads an experiment bit)
 std::uint64_t runtime_experiment_bits = 0;
