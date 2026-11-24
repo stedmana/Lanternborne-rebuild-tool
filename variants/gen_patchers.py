@@ -59,7 +59,9 @@ def main():
         subprocess.run(['c++', '-std=c++20', '-O1', '-w', '-DBB_HOOK_SITE_DUMP', '-I', str(ROOT / 'gpu/shim'), '-I', str(ROOT / 'gpu/shadps4'), '-I', str(ROOT / 'src'),
                         str(HERE / 'gen_patchers.cpp'), str(ROOT / 'gpu/shim/bbport_frame_rate.cpp'), str(ROOT / 'gpu/shim/bbport_display.cpp'),
                         str(ROOT / 'gpu/shim/bbport_guest_guards.cpp'), str(ROOT / 'gpu/shim/bbport_engine_fixes.cpp'),
-                        str(ROOT / 'gpu/shim/bbport_lantern_hooks.cpp'), '-o', str(exe)], check=True)
+                        str(ROOT / 'gpu/shim/bbport_lantern_hooks.cpp'),
+                        str(ROOT / 'gpu/shim/bbport_lantern_hooks_engine.cpp'),  # wave 3, lane hooks-engine
+                        '-o', str(exe)], check=True)
         scenarios = [
             ({}, True),                                                       # the default frame rate, guards
             ({'BB_RENDER_RES': '1280x720'}, False),                           # a render size (with the scene patch)
@@ -67,6 +69,7 @@ def main():
             ({'BB_OUTPUT_RES': '1440x1080'}, False),                          # 4:3
         ]
         hooks = {}
+        catalogs = {}  # `@catalog <file>` ... `@catalog`: a patcher's sites in a catalog file of their own (wave 3 lanes)
         writes = []
         for env, take_bytes in scenarios:
             e = {k: v for k, v in os.environ.items() if not k.startswith('BB_')}
@@ -74,14 +77,19 @@ def main():
             parts = [str(tmp / 'parts' / 'res-scene.bin')] if 'BB_RENDER_RES' in env else []
             out = subprocess.run([str(exe), str(tmp / 'image.bin')] + parts, env=e, capture_output=True, text=True, check=True).stdout
             grp = False
+            into = hooks
             for line in out.split('\n'):
+                if line.startswith('@catalog'):
+                    name = line[len('@catalog'):].strip()
+                    into = catalogs.setdefault(name, {}) if name else hooks
+                    continue
                 m = re.match(r'^hook ([0-9a-f]+) (\d+) snap(?: resume=([0-9a-f,]+))?$', line)
                 if m:
                     v = int(m.group(1), 16)
                     n = int(m.group(2))
                     r = {int(x, 16) for x in (m.group(3) or '').split(',') if x}
-                    old = hooks.get(v, (0, set()))
-                    hooks[v] = (max(n, old[0]), old[1] | r)
+                    old = into.get(v, (0, set()))
+                    into[v] = (max(n, old[0]), old[1] | r)
                 elif line == '@group':
                     grp = True
                 elif grp and take_bytes and line.startswith('@w '):
@@ -96,7 +104,14 @@ def main():
         n, r = hooks[v]
         lines.append(f'hook {v:x} {n} snap' + (' resume=' + ','.join(f'{x:x}' for x in sorted(r)) if r else ''))
     hooktext = '\n'.join(lines) + '\n'
-    for name, text in (('patchers.txt', patches), ('hooks-patchers.txt', hooktext)):
+    outputs = [('patchers.txt', patches), ('hooks-patchers.txt', hooktext)]
+    for cname in sorted(catalogs):
+        own = [head, f'# Native hook sites of a patcher with a catalog of its own ({cname}; gen_patchers.cpp prints them under `@catalog {cname}`).']
+        for v in sorted(catalogs[cname]):
+            n, r = catalogs[cname][v]
+            own.append(f'hook {v:x} {n} snap' + (' resume=' + ','.join(f'{x:x}' for x in sorted(r)) if r else ''))
+        outputs.append((cname, '\n'.join(own) + '\n'))
+    for name, text in outputs:
         path = HERE / name
         if args.check:
             if not path.exists() or path.read_text() != text:

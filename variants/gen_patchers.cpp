@@ -21,6 +21,7 @@
 #include "bbport_frame_rate.h"
 #include "bbport_guest_guards.h"
 #include "bbport_lantern_hooks.h"
+#include "bbport_lantern_hooks_engine.h" // wave 3, lane hooks-engine (its sites go to hooks-engine.txt)
 #include "bbport_settings.h"
 
 extern "C" {
@@ -30,6 +31,7 @@ uint64_t guest_cpu_call(uintptr_t, unsigned, const uint64_t*) { return 0; }
 int guest_cpu_has_hook_slot(uintptr_t) { return 1; }
 int guest_cpu_hook_slot(uintptr_t, size_t, GuestHookEx, void*) { return 1; }
 int runtime_memory_is_mapped(uintptr_t, uint64_t) { return 0; }
+uint64_t guest_cpu_tsc(void) { return 0; } // bbport_lantern_hooks_engine (the job lock's budget)
 }
 bool BbSubmitFxInitZero(std::uint64_t, std::uint32_t) { return false; }
 BbSettings::Values& BbSettings::Get() {  // bbport_lantern_hooks reads the live graphics settings (defaults here)
@@ -71,6 +73,11 @@ int main(int argc, char** argv) {
     BbGuestGuards::PatchImage(image, size);
     BbEngineFixes::PatchImage(image, size);
     BbLanternHooks::PatchImage(image, size);
+    // ---- wave 3, lane hooks-engine: its sites are printed under a catalog marker (gen_patchers.py writes them to hooks-engine.txt) ----
+    std::printf("@catalog hooks-engine.txt\n");
+    BbLanternEngineHooks::PatchImage(image, size);
+    std::printf("@catalog\n");
+    // ---- end of lane hooks-engine ----
     // The bytes the patchers wrote.
     std::printf("@group\n");
     for (size_t at = 0; at < size;) {
