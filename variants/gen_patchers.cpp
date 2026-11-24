@@ -1,6 +1,7 @@
 // SPDX-License-Identifier: GPL-3.0-or-later
-// Prints the variant catalog entries of the port's own code patchers (frame rate, display, guest guards, engine fixes), by running them: the real patcher sources
-// (gpu/shim/bbport_frame_rate.cpp, bbport_display.cpp, bbport_guest_guards.cpp, bbport_engine_fixes.cpp) are built with BB_HOOK_SITE_DUMP, which makes bbport_hook_sites.h print
+// Prints the variant catalog entries of the port's own code patchers (frame rate, display, guest guards, engine fixes, Lantern fixes), by running them: the real patcher sources
+// (gpu/shim/bbport_frame_rate.cpp, bbport_display.cpp, bbport_guest_guards.cpp, bbport_engine_fixes.cpp,
+// bbport_lantern_hooks.cpp) are built with BB_HOOK_SITE_DUMP, which makes bbport_hook_sites.h print
 // every native hook site they declare (`hook <image offset> <length> snap [resume=...]`) instead of installing it, and run against the game's flat
 // image (out/boot-linked.bin's memory image). The bytes the frame-rate patcher writes in that mode (the operand redirects to `live` at its fixed
 // place in the image, the nops and the run speed's divss) are printed as a group (`@group` / `@w` lines). Run by gen_patchers.py with the settings
@@ -19,6 +20,7 @@
 #include "bbport_engine_fixes.h"
 #include "bbport_frame_rate.h"
 #include "bbport_guest_guards.h"
+#include "bbport_lantern_hooks.h"
 
 extern "C" {
 void guest_cpu_code(uintptr_t, size_t) {}
@@ -63,6 +65,7 @@ int main(int argc, char** argv) {
     BbDisplay::PatchImage(image, size);
     BbGuestGuards::PatchImage(image, size);
     BbEngineFixes::PatchImage(image, size);
+    BbLanternHooks::PatchImage(image, size);
     // The bytes the patchers wrote.
     std::printf("@group\n");
     for (size_t at = 0; at < size;) {
