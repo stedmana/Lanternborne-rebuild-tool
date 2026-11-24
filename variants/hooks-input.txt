@@ -1,0 +1,11 @@
+# SPDX-License-Identifier: GPL-3.0-or-later
+# Native hook sites of the port's input hooks (gpu/shim/bbport_lantern_hooks_input.cpp: Lantern Engine's direct camera, S4-41a).
+# Made by building that file with BB_HOOK_SITE_DUMP and running BbInputHooks::PatchImage against the 1.09 flat image (as
+# gen_patchers.py does for the other patchers); every byte check passed. Keep in step with the file's Slot() calls.
+hook 143ac60 6 snap
+hook 143c6e8 9 snap resume=143c6f1
+hook 143c984 9 snap resume=143c98d
+hook 143ce54 19 snap resume=143ce67
+hook 143dde6 9 snap resume=143ddef
+hook 143f9bc 9 snap
+hook 143fabf 9 snap
