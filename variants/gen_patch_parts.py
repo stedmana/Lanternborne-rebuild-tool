@@ -19,7 +19,10 @@ from pathlib import Path
 import _mainrepo
 
 ROOT = None  # the main project (--main-repo)
-CAVE_LO, CAVE_HI = 0x50d9700, 0x50da000   # the cheats' code (build_patch_parts.CAVE): new code, no function covers it
+# New code: no function covers it. The cheats' code (build_patch_parts.CAVE), and the code half of the unused block
+# 0x36bbde2-0x36bcdc6 (eboot 0x3abbde2-0x3abcdc6) that Lantern Engine's verified patches (Restore Debug Camera, the
+# Performance Patch) put their code in from 0x36bc0b0; below that the block holds their data (floats, font paths).
+CAVES = ((0x50d9700, 0x50da000), (0x36bc0b0, 0x36bcdc6))
 
 
 def read_part(path):
@@ -69,7 +72,7 @@ def main():
             out.append('')
             out.append(f'group part:{stem}' + (f' excl={ex}' if ex else ''))
             for offset, data in writes:
-                kind = 'c' if CAVE_LO <= offset < CAVE_HI else 'w'
+                kind = 'c' if any(lo <= offset < hi for lo, hi in CAVES) else 'w'
                 out.append(f'{kind} {offset:x} {data.hex()}')
     text = '\n'.join(out) + '\n'
     if args.check:
