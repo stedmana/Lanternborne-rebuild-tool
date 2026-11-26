@@ -46,6 +46,8 @@ class Jit {
   bool resumeEntries = false;           // lower with resume entries (call-return blocks re-enterable with the resume flag)
   const HookSites* hookSites = nullptr; // native hook sites of the units compiled from now on (the lifter must have been given forceGuestOpcode for them)
   bool calleeSaved = false;             // false: reload everything after calls (exact); true: the game's setting
+  bool callCache = false;               // lower with LowerOptions::callCache (default: g_jitCallCache); bbr_ic_lookup/bbr_ic_units are this JIT's
+  std::map<uint64_t, uint32_t> icIndex; // call cache: image offset -> index in g_icUnits
 
   Lifter lifter;
   TargetSpec spec;
@@ -59,4 +61,5 @@ class Jit {
 };
 extern Jit* g_jit;
 extern void* g_hookSlot[64];       // bbr_hook_slot[] of the in-process JIT (docs/RECOMP_ABI.md, "Hook slots"): the tests set the slots they hook
-extern bool g_allowSyscalls;       // false: bbr_syscall ends the run instead of calling the kernel
+extern bool g_allowSyscalls;
+extern bool g_jitCallCache;        // every Jit made from now on lowers with the call cache (bb-recomp-asmtest --call-cache)       // false: bbr_syscall ends the run instead of calling the kernel

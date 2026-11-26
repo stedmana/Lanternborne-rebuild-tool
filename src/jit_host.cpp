@@ -65,7 +65,28 @@ uint64_t bbr_push_rounding(uint64_t mode) { const unsigned old = _mm_getcsr(); _
 void bbr_pop_rounding(uint64_t saved) { _mm_setcsr((unsigned)saved); }
 }
 
+// The call cache's two symbols for the JIT (in the .so the table object defines them): bbr_ic_units[] grows as units are looked up,
+// bbr_ic_lookup(image offset) = index + 1 of an already compiled unit entry, 0 otherwise (the site then calls bbr_dispatch, which compiles).
+bool g_jitCallCache = false;
+namespace {
+struct IcEnt { uint64_t vaddr; void* fn; };
+IcEnt g_icUnits[1 << 16];
+uint32_t g_icCount = 0;
+uint64_t jitIcLookup(uint64_t off) {
+  Jit& j = *g_jit;
+  auto it = j.icIndex.find(off);
+  if (it != j.icIndex.end()) return it->second + 1;
+  Jit::Fn f = j.find(j.liftBase + off);
+  if (!f || g_icCount >= (1u << 16)) return 0;
+  g_icUnits[g_icCount] = {off, (void*)f};
+  j.icIndex[off] = g_icCount;
+  return ++g_icCount;
+}
+}
+
 Jit::Jit(const ElfImage& img, const LiftOptions& lo, const TargetSpec& ts) : lifter(img, lo), spec(ts) {
+  callCache = g_jitCallCache;
+  g_icCount = 0;
   initLlvmTargets();
   InitializeNativeTarget();
   auto jtmb = orc::JITTargetMachineBuilder::detectHost();
@@ -83,6 +104,7 @@ Jit::Jit(const ElfImage& img, const LiftOptions& lo, const TargetSpec& ts) : lif
   };
   sym("bbr_trap", (void*)&bbr_trap); sym("bbr_dispatch", (void*)&Jit::dispatch); sym("bbr_dispatch_tail", (void*)&Jit::dispatchTail);
   sym("bbr_unwound", (void*)&Jit::unwound);
+  sym("bbr_ic_lookup", (void*)&jitIcLookup); sym("bbr_ic_units", (void*)g_icUnits);
   sym("bbr_cpuid", (void*)&bbr_cpuid); sym("bbr_rdtsc", (void*)&bbr_rdtsc); sym("bbr_processor_id", (void*)&bbr_processor_id);
   sym("bbr_set_rounding", (void*)&bbr_set_rounding); sym("bbr_xgetbv", (void*)&bbr_xgetbv); sym("bbr_syscall", (void*)&bbr_syscall);
   sym("bbr_hook_slot", (void*)g_hookSlot);
@@ -118,6 +140,7 @@ bool Jit::compile(uint64_t from, uint64_t hi) {
       lo.isKnownUnit = [](uint64_t) { return false; };
       lo.hookSites = j.hookSites;
       lo.stableHookRefs = true;
+      lo.callCache = j.callCache;
       ul.reset(new UnitLowerer(*ctx, *mod, lo));
     }
     void unit(uint64_t entry, bool, const void* ir, const UnitMeta& meta) override {

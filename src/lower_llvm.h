@@ -37,6 +37,8 @@ struct LowerOptions {
   int spinHint = 0;              // what the guest `pause` becomes on AArch64: 0 = `yield` (hint #1, the default), 1 = `isb sy` (a real short delay
                                  // on big cores, as Rust's spin_loop), 2 = nothing (an experiment)
   bool prefetch = false;         // the guest's prefetch* instructions become `prfm` (default: dropped)
+  bool callCache = false;        // indirect calls and jumps (bbr_dispatch*) first try a per-site cache {image offset, unit index} and the library's own
+                                 // unit hash (bbr_ic_lookup, bbr_ic_units: the table object defines them); a miss in both goes to the runtime as before
   bool hiddenUnits = true;       // hidden visibility for the unit functions (off for the in-process JIT)
   std::function<bool(uint64_t)> isKnownUnit; // image vaddr -> a unit with that entry exists (direct call)
   std::function<std::string(uint64_t)> callName; // direct-call symbol of a target (isKnownUnit must be true for it); default unitName(vaddr)

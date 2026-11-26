@@ -822,6 +822,7 @@ int main(int argc, char** argv) {
     else if (is("--jobs")) jobs = std::max(1, atoi(arg()));
     else if (is("-O0")) opt = 0; else if (is("-O1")) opt = 1; else if (is("-O2")) opt = 2;
     else if (is("-v")) verbose = true;
+    else if (is("--call-cache")) g_jitCallCache = true;
     else if (is("--list")) listAll = true;
     else if (is("--resume-selftest")) resumeTest = true;
     else if (is("--hook-selftest")) hookTest = true;

@@ -11,6 +11,7 @@
 #include <llvm/IR/DerivedTypes.h>
 #include <llvm/IR/GlobalAlias.h>
 #include <llvm/IR/GlobalVariable.h>
+#include <llvm/IR/IRBuilder.h>
 #include <llvm/IR/LLVMContext.h>
 #include <llvm/IR/Module.h>
 #include <llvm/IR/Verifier.h>
@@ -154,8 +155,53 @@ bool emitTable(const std::vector<uint64_t>& ehHdrs, const std::vector<uint64_t>&
     es.push_back(ConstantStruct::get(ent, {ConstantInt::get(i64, v), f}));
   }
   auto* aty = ArrayType::get(ent, es.size());
-  new GlobalVariable(m, aty, true, GlobalValue::ExternalLinkage, ConstantArray::get(aty, es), "bbr_units");
+  auto* unitsVar = new GlobalVariable(m, aty, true, GlobalValue::ExternalLinkage, ConstantArray::get(aty, es), "bbr_units");
   new GlobalVariable(m, i64, true, GlobalValue::ExternalLinkage, ConstantInt::get(i64, units.size()), "bbr_unit_count");
+  if (opt.callCache) {
+    // Call cache (LowerOptions::callCache): the hidden alias bbr_ic_units of bbr_units[] (the units must not reference the exported
+    // symbol as hidden: that would hide it from the runtime's dlsym) and bbr_ic_lookup(image offset) = unit index + 1, or 0 when no
+    // unit starts there: open addressing over bbr_ic_index[] (unit index + 1 per slot, 0 = empty) with the runtime's hash.
+    auto* al = GlobalAlias::create(aty, 0, GlobalValue::ExternalLinkage, "bbr_ic_units", unitsVar, &m);
+    al->setVisibility(GlobalValue::HiddenVisibility);
+    unsigned bits = 4;
+    while ((1ull << bits) < units.size() * 2) ++bits;
+    const uint32_t mask = (1u << bits) - 1, shift = 32 - bits;
+    std::vector<uint32_t> slots(size_t(1) << bits, 0);
+    for (size_t i = 0; i < units.size(); ++i) {
+      uint32_t h = ((uint32_t(units[i]) + 1) * 0x9E3779B1u) >> shift;
+      while (slots[h]) h = (h + 1) & mask;
+      slots[h] = uint32_t(i + 1);
+    }
+    auto* ity = ArrayType::get(i32, slots.size());
+    auto* idxVar = new GlobalVariable(m, ity, true, GlobalValue::InternalLinkage, ConstantDataArray::get(ctx, slots), "bbr_ic_index");
+    auto* lf = Function::Create(FunctionType::get(i64, {i64}, false), GlobalValue::ExternalLinkage, "bbr_ic_lookup", &m);
+    lf->setVisibility(GlobalValue::HiddenVisibility);
+    lf->addFnAttr(Attribute::NoUnwind);
+    auto* bEntry = BasicBlock::Create(ctx, "entry", lf); auto* bLoop = BasicBlock::Create(ctx, "loop", lf);
+    auto* bCheck = BasicBlock::Create(ctx, "check", lf); auto* bNext = BasicBlock::Create(ctx, "next", lf);
+    auto* bFound = BasicBlock::Create(ctx, "found", lf); auto* bNone = BasicBlock::Create(ctx, "none", lf);
+    IRBuilder<> b(bEntry);
+    Value* off = lf->getArg(0);
+    Value* key = b.CreateAdd(b.CreateTrunc(off, i32), ConstantInt::get(i32, 1));
+    Value* h0 = b.CreateLShr(b.CreateMul(key, ConstantInt::get(i32, 0x9E3779B1u)), ConstantInt::get(i32, shift));
+    b.CreateBr(bLoop);
+    b.SetInsertPoint(bLoop);
+    PHINode* h = b.CreatePHI(i32, 2);
+    h->addIncoming(h0, bEntry);
+    Value* e = b.CreateLoad(i32, b.CreateInBoundsGEP(ity, idxVar, {ConstantInt::get(i64, 0), b.CreateZExt(h, i64)}));
+    b.CreateCondBr(b.CreateICmpEQ(e, ConstantInt::get(i32, 0)), bNone, bCheck);
+    b.SetInsertPoint(bCheck);
+    Value* e64 = b.CreateZExt(e, i64);
+    Value* v = b.CreateLoad(i64, b.CreateInBoundsGEP(aty, unitsVar, {ConstantInt::get(i64, 0), b.CreateSub(e64, ConstantInt::get(i64, 1)), ConstantInt::get(i32, 0)}));
+    b.CreateCondBr(b.CreateICmpEQ(v, off), bFound, bNext);
+    b.SetInsertPoint(bFound);
+    b.CreateRet(e64);
+    b.SetInsertPoint(bNext);
+    h->addIncoming(b.CreateAnd(b.CreateAdd(h, ConstantInt::get(i32, 1)), ConstantInt::get(i32, mask)), bNext);
+    b.CreateBr(bLoop);
+    b.SetInsertPoint(bNone);
+    b.CreateRet(ConstantInt::get(i64, 0));
+  }
   auto arr64 = [&](const std::vector<uint64_t>& v, const char* name) {
     std::vector<Constant*> xs; xs.reserve(v.size());
     for (uint64_t h : v) xs.push_back(ConstantInt::get(i64, h));
@@ -709,6 +755,7 @@ int runCompile(const ElfImage& img, const std::vector<Func>& funcs, const Compil
   lo.resumeEntries = opt.resumeEntries;
   lo.spinHint = opt.spinHint;
   lo.prefetch = opt.prefetch;
+  lo.callCache = opt.callCache;
   lo.isKnownUnit = [&starts](uint64_t v) { return std::binary_search(starts.begin(), starts.end(), v); };
   lo.dirtyCheck = opt.dirtyCheck;
   if (!hookSites.empty()) lo.hookSites = &hookSites;
@@ -741,8 +788,8 @@ int runCompile(const ElfImage& img, const std::vector<Func>& funcs, const Compil
     h.u64(nshards); h.u64(todo.size());
     h.u64(hookSites.empty() ? 0 : 1); // (with or without any hook site the lowering takes other paths: the catalog having hooks at all is global)
     // Performance options (recomp-perf): only hashed when one differs from its default, so that default builds keep the keys of earlier tool versions.
-    if (!opt.target.tuneCpu.empty() || opt.target.functionSections || opt.spinHint != 0 || opt.prefetch) {
-      h.str("perf1"); h.str(opt.target.tuneCpu); h.u64(opt.target.functionSections | opt.prefetch << 1); h.u64((uint64_t)opt.spinHint);
+    if (!opt.target.tuneCpu.empty() || opt.target.functionSections || opt.spinHint != 0 || opt.prefetch || opt.callCache) {
+      h.str("perf1"); h.str(opt.target.tuneCpu); h.u64(opt.target.functionSections | opt.prefetch << 1 | opt.callCache << 2); h.u64((uint64_t)opt.spinHint);
     }
   }
   const std::string optionsKey = globalKey.hex();

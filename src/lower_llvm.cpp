@@ -553,7 +553,7 @@ void Lower::emitExit(Ref node, const IR::IROp_ExitFunction* op) {
     } else {
       ++res->dispatchCalls;
       B.CreateAlignedStore(target, gep(ripOff), Align(8));
-      B.CreateCall(m.helper("bbr_dispatch", m.Void, {Ptr, I64}), {S, target});
+      emitDispatch(target, false);
     }
     // The callee returns to the pushed address (rip == retaddr) or somewhere else (longjmp, exception). Somewhere else: the
     // state is all in `s`; bbr_unwound runs the unit at rip if there is one (a setjmp return site, a landing pad) from this
@@ -603,10 +603,74 @@ void Lower::emitExit(Ref node, const IR::IROp_ExitFunction* op) {
   } else {
     ++res->dispatchCalls;
     B.CreateAlignedStore(target, gep(ripOff), Align(8));
-    auto* c = B.CreateCall(m.helper("bbr_dispatch_tail", m.Void, {Ptr}), {S});
-    c->setTailCallKind(CallInst::TCK_MustTail);
+    emitDispatch(target, true);
+    return;
   }
   B.CreateRetVoid();
+}
+
+// The dispatcher path of a call or tail jump. Default: bbr_dispatch(s, target) / musttail bbr_dispatch_tail(s).
+// LowerOptions::callCache (docs/RECOMP_ABI.md, "Call cache"): every site owns one 64-bit word, (image offset + 1) << 32 | unit index, read
+// and written with single-copy-atomic (monotonic) 64-bit accesses, so a racing thread sees an old pair or a new pair, never a mix. A hit
+// calls bbr_ic_units[index].fn; a miss asks bbr_ic_lookup (the library's own hash of bbr_units[], defined in the table object) and fills the
+// word; an address that is no unit entry goes to the runtime as before. The runtime's table maps the same offsets to the same functions
+// (it is built from bbr_units[] and never changed), and the unit tests its own dirty byte, so the result is what bbr_dispatch would run.
+void Lower::emitDispatch(Value* target, bool tail) {
+  auto slowCall = [&] {
+    if (tail) {
+      auto* c = B.CreateCall(m.helper("bbr_dispatch_tail", m.Void, {Ptr}), {S});
+      c->setTailCallKind(CallInst::TCK_MustTail);
+      B.CreateRetVoid();
+    } else {
+      B.CreateCall(m.helper("bbr_dispatch", m.Void, {Ptr, I64}), {S, target});
+    }
+  };
+  if (!m.O.callCache) { slowCall(); return; }
+  auto* site = new GlobalVariable(M, I64, false, GlobalValue::InternalLinkage, ConstantInt::get(I64, 0), "bbr_ic");
+  site->setAlignment(Align(8));
+  auto* icBB = newBB("icload"); auto* hitBB = newBB("ichit"); auto* missBB = newBB("icmiss"); auto* fillBB = newBB("icfill");
+  auto* callBB = newBB("iccall"); auto* slowBB = newBB("icslow");
+  BasicBlock* joinBB = tail ? nullptr : newBB("icjoin");
+  Value* off = B.CreateSub(target, m.O.fixedImageBase ? (Value*)c64(m.O.imageBase) : ImgBase);
+  B.CreateCondBr(B.CreateICmpULT(off, c64(0xFFFFFFF0ull)), icBB, slowBB);
+  B.SetInsertPoint(icBB);
+  auto* w = B.CreateAlignedLoad(I64, site, Align(8));
+  w->setAtomic(AtomicOrdering::Monotonic);
+  Value* key = B.CreateAdd(off, c64(1));
+  B.CreateCondBr(B.CreateICmpEQ(B.CreateLShr(w, c64(32)), key), hitBB, missBB);
+  B.SetInsertPoint(hitBB);
+  Value* idxHit = B.CreateAnd(w, c64(0xFFFFFFFFull));
+  B.CreateBr(callBB);
+  B.SetInsertPoint(missBB);
+  FunctionCallee lk = m.helper("bbr_ic_lookup", I64, {I64});
+  if (auto* lf = dyn_cast<Function>(lk.getCallee()); lf && m.O.hiddenUnits) lf->setVisibility(GlobalValue::HiddenVisibility);
+  Value* r = B.CreateCall(lk, {off});
+  B.CreateCondBr(B.CreateICmpNE(r, c64(0)), fillBB, slowBB);
+  B.SetInsertPoint(fillBB);
+  Value* idxMiss = B.CreateSub(r, c64(1));
+  auto* st = B.CreateAlignedStore(B.CreateOr(B.CreateShl(key, c64(32)), idxMiss), site, Align(8));
+  st->setAtomic(AtomicOrdering::Monotonic);
+  B.CreateBr(callBB);
+  B.SetInsertPoint(callBB);
+  PHINode* idx = B.CreatePHI(I64, 2);
+  idx->addIncoming(idxHit, hitBB); idx->addIncoming(idxMiss, fillBB);
+  auto* ent = StructType::get(C, {I64, Ptr});
+  auto* units = M.getOrInsertGlobal("bbr_ic_units", ArrayType::get(ent, 0));
+  if (auto* gv = dyn_cast<GlobalVariable>(units)) { if (m.O.hiddenUnits) gv->setVisibility(GlobalValue::HiddenVisibility); gv->setConstant(true); }
+  auto* fnLoad = B.CreateAlignedLoad(Ptr, B.CreateInBoundsGEP(ent, units, {idx, c32(1)}), Align(8));
+  fnLoad->setMetadata(LLVMContext::MD_invariant_load, MDNode::get(C, {}));
+  auto* fty = FunctionType::get(Type::getVoidTy(C), {Ptr}, false);
+  if (tail) {
+    auto* c = B.CreateCall(fty, fnLoad, {S});
+    c->setTailCallKind(CallInst::TCK_MustTail);
+    B.CreateRetVoid();
+  } else {
+    B.CreateCall(fty, fnLoad, {S});
+    B.CreateBr(joinBB);
+  }
+  B.SetInsertPoint(slowBB);
+  slowCall();
+  if (!tail) { B.CreateBr(joinBB); B.SetInsertPoint(joinBB); }
 }
 
 void Lower::trapUnsupported(Ref node, IR::IROp_Header* op) {

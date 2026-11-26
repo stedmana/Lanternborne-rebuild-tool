@@ -81,6 +81,7 @@ static void usage() {
         "  --function-sections  one section per function (needed for a link order file)\n"
         "  --spin-hint yield|isb|none   what the guest's `pause` becomes on AArch64 (default yield)\n"
         "  --prefetch           translate the guest's prefetch instructions to prfm (default: dropped)\n"
+        "  --call-cache         indirect calls and jumps try a per-site cache and the library's own unit hash before the runtime's dispatcher\n"
         "  --shards <n>         modules compiled in parallel (default 64 or more: the memory plan makes the shards smaller, then the\n"
         "                       worker count lower, until the peak fits in 60% of the available RAM; 1 for --emit-ll)\n"
         "  --plan-only          print the memory plan (jobs, shards, estimated peak) and stop\n"
@@ -239,6 +240,7 @@ static int recompRun(int argc, char** argv) {
     else if (is("--function-sections")) cc.target.functionSections = true;
     else if (is("--spin-hint")) { std::string h = arg(); if (h == "yield") cc.spinHint = 0; else if (h == "isb") cc.spinHint = 1; else if (h == "none") cc.spinHint = 2; else usageExit(); }
     else if (is("--prefetch")) cc.prefetch = true;
+    else if (is("--call-cache")) cc.callCache = true;
     else if (is("--shards")) { cc.shards = std::max(1, atoi(arg())); shardsSet = true; }
     else if (is("--granular")) { std::string g = arg(); if (g == "off") cc.granular = CompileOptions::Granular::Off; else if (g == "jumps") cc.granular = CompileOptions::Granular::Jumps; else if (g == "all") cc.granular = CompileOptions::Granular::All; else usageExit(); }
     else if (is("--granular-funcs")) cc.granularList = arg();
