@@ -105,7 +105,7 @@ struct Lower {
 
   Lower(ModuleCtx& mc, const IR::IRListView& ir, LowerResult* r, uint64_t entry, const UnitMeta* meta = nullptr);
   // A call (tail = false: continues in a new block after it) or tail jump (tail = true: ends with musttail + ret) to the guest address
-  // `target` through the dispatcher; s->rip is already stored. With LowerOptions::callCache it tries the site's cache first.
+  // `target` through the dispatcher; s->rip is already stored. With LowerOptions::callCache through the library's own call cache.
   void emitDispatch(Value* target, bool tail);
   void run();
 

@@ -158,11 +158,9 @@ bool emitTable(const std::vector<uint64_t>& ehHdrs, const std::vector<uint64_t>&
   auto* unitsVar = new GlobalVariable(m, aty, true, GlobalValue::ExternalLinkage, ConstantArray::get(aty, es), "bbr_units");
   new GlobalVariable(m, i64, true, GlobalValue::ExternalLinkage, ConstantInt::get(i64, units.size()), "bbr_unit_count");
   if (opt.callCache) {
-    // Call cache (LowerOptions::callCache): the hidden alias bbr_ic_units of bbr_units[] (the units must not reference the exported
-    // symbol as hidden: that would hide it from the runtime's dlsym) and bbr_ic_lookup(image offset) = unit index + 1, or 0 when no
-    // unit starts there: open addressing over bbr_ic_index[] (unit index + 1 per slot, 0 = empty) with the runtime's hash.
-    auto* al = GlobalAlias::create(aty, 0, GlobalValue::ExternalLinkage, "bbr_ic_units", unitsVar, &m);
-    al->setVisibility(GlobalValue::HiddenVisibility);
+    // Call cache (LowerOptions::callCache): bbr_ic_lookup(image offset) = unit index + 1, or 0 when no unit starts there: open addressing
+    // over bbr_ic_index[] (unit index + 1 per slot, 0 = empty) with the runtime's hash. The dispatch helpers that use it follow bbr_image_base.
+    unitsVar->setDSOLocal(true);  // (-Bsymbolic: not preemptible; PC-relative instead of a GOT load)
     unsigned bits = 4;
     while ((1ull << bits) < units.size() * 2) ++bits;
     const uint32_t mask = (1u << bits) - 1, shift = 32 - bits;
@@ -322,7 +320,67 @@ bool emitTable(const std::vector<uint64_t>& ehHdrs, const std::vector<uint64_t>&
                                                                                                                 (std::find(granularFlags.begin(), granularFlags.end(), 1) != granularFlags.end() ? 16 : 0)), "bbr_abi_flags");
   new GlobalVariable(m, i64, true, GlobalValue::ExternalLinkage, ConstantInt::get(i64, imageHash), "bbr_image_hash");
   new GlobalVariable(m, i32, true, GlobalValue::ExternalLinkage, ConstantInt::get(i32, kBbrAbiVersion), "bbr_abi_version");
-  new GlobalVariable(m, i64, false, GlobalValue::ExternalLinkage, ConstantInt::get(i64, 0), "bbr_image_base");
+  auto* imageBaseVar = new GlobalVariable(m, i64, false, GlobalValue::ExternalLinkage, ConstantInt::get(i64, 0), "bbr_image_base");
+  if (opt.callCache) {
+    imageBaseVar->setDSOLocal(true);
+    // bbr_ic_dispatch(s, target) / bbr_ic_dispatch_tail(s) (rip = target): the units' indirect calls and jumps (LowerOptions::callCache), with the
+    // runtime's prototypes. A direct-mapped cache of 16384 words, (image offset + 1) << 32 | unit index, read and written with single-copy-atomic
+    // 64-bit accesses (a racing thread sees an old or a new word, never a mix); a miss asks bbr_ic_lookup and fills the word; an address that
+    // is no unit entry goes to the runtime's bbr_dispatch / bbr_dispatch_tail. The runtime's table maps every unit entry to bbr_units[i].fn and
+    // never changes it, and a unit tests its own dirty byte, so this runs what the runtime would run.
+    constexpr unsigned kIcBits = 14;
+    auto* cty = ArrayType::get(i64, 1u << kIcBits);
+    auto* cache = new GlobalVariable(m, cty, false, GlobalValue::InternalLinkage, ConstantAggregateZero::get(cty), "bbr_ic_cache");
+    cache->setAlignment(Align(64));
+    auto* lookup = m.getFunction("bbr_ic_lookup");
+    auto* units = m.getNamedGlobal("bbr_units");
+    auto* uty = units->getValueType();
+    auto* unitFty = FunctionType::get(Type::getVoidTy(ctx), {ptr}, false);
+    for (bool tail : {false, true}) {
+      auto* fty = tail ? FunctionType::get(Type::getVoidTy(ctx), {ptr}, false) : FunctionType::get(Type::getVoidTy(ctx), {ptr, i64}, false);
+      auto* f = Function::Create(fty, GlobalValue::ExternalLinkage, tail ? "bbr_ic_dispatch_tail" : "bbr_ic_dispatch", &m);
+      f->setVisibility(GlobalValue::HiddenVisibility);
+      f->addFnAttr(Attribute::NoUnwind);
+      auto* rt = Function::Create(fty, GlobalValue::ExternalLinkage, tail ? "bbr_dispatch_tail" : "bbr_dispatch", &m); // the runtime's (libbbcpu)
+      auto* bEntry = BasicBlock::Create(ctx, "entry", f); auto* bLook = BasicBlock::Create(ctx, "look", f); auto* bHit = BasicBlock::Create(ctx, "hit", f);
+      auto* bMiss = BasicBlock::Create(ctx, "miss", f); auto* bFill = BasicBlock::Create(ctx, "fill", f); auto* bCall = BasicBlock::Create(ctx, "call", f);
+      auto* bSlow = BasicBlock::Create(ctx, "slow", f);
+      IRBuilder<> b(bEntry);
+      Value* s = f->getArg(0);
+      Value* target = tail ? (Value*)b.CreateAlignedLoad(i64, b.CreateConstInBoundsGEP1_64(i8, s, guestRipOffset()), Align(8)) : (Value*)f->getArg(1);
+      Value* off = b.CreateSub(target, b.CreateAlignedLoad(i64, imageBaseVar, Align(8)));
+      b.CreateCondBr(b.CreateICmpULT(off, ConstantInt::get(i64, 0xFFFFFFF0ull)), bLook, bSlow);
+      b.SetInsertPoint(bLook);
+      Value* key = b.CreateAdd(off, ConstantInt::get(i64, 1));
+      Value* hx = b.CreateLShr(b.CreateMul(b.CreateTrunc(key, i32), ConstantInt::get(i32, 0x9E3779B1u)), ConstantInt::get(i32, 32 - kIcBits));
+      Value* slot = b.CreateInBoundsGEP(cty, cache, {ConstantInt::get(i64, 0), b.CreateZExt(hx, i64)});
+      auto* w = b.CreateAlignedLoad(i64, slot, Align(8));
+      w->setAtomic(AtomicOrdering::Monotonic);
+      b.CreateCondBr(b.CreateICmpEQ(b.CreateLShr(w, ConstantInt::get(i64, 32)), key), bHit, bMiss);
+      b.SetInsertPoint(bHit);
+      Value* idxHit = b.CreateAnd(w, ConstantInt::get(i64, 0xFFFFFFFFull));
+      b.CreateBr(bCall);
+      b.SetInsertPoint(bMiss);
+      Value* r = b.CreateCall(lookup, {off});
+      b.CreateCondBr(b.CreateICmpNE(r, ConstantInt::get(i64, 0)), bFill, bSlow);
+      b.SetInsertPoint(bFill);
+      Value* idxMiss = b.CreateSub(r, ConstantInt::get(i64, 1));
+      auto* st = b.CreateAlignedStore(b.CreateOr(b.CreateShl(key, ConstantInt::get(i64, 32)), idxMiss), slot, Align(8));
+      st->setAtomic(AtomicOrdering::Monotonic);
+      b.CreateBr(bCall);
+      b.SetInsertPoint(bCall);
+      PHINode* idx = b.CreatePHI(i64, 2);
+      idx->addIncoming(idxHit, bHit); idx->addIncoming(idxMiss, bFill);
+      Value* fn = b.CreateAlignedLoad(ptr, b.CreateInBoundsGEP(uty, units, {ConstantInt::get(i64, 0), idx, ConstantInt::get(i32, 1)}), Align(8));
+      auto* c = b.CreateCall(unitFty, fn, {s});
+      c->setTailCallKind(tail ? CallInst::TCK_MustTail : CallInst::TCK_Tail); // the jump: musttail (same prototype); the call: a sibling call
+      b.CreateRetVoid();
+      b.SetInsertPoint(bSlow);
+      auto* c2 = tail ? b.CreateCall(rt, {s}) : b.CreateCall(rt, {s, target});
+      c2->setTailCallKind(CallInst::TCK_MustTail);
+      b.CreateRetVoid();
+    }
+  }
   std::string obj;
   if (!emitObject(m, tm, obj)) return false;
   FILE* f = fopen(path.c_str(), "wb");

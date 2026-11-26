@@ -46,8 +46,7 @@ class Jit {
   bool resumeEntries = false;           // lower with resume entries (call-return blocks re-enterable with the resume flag)
   const HookSites* hookSites = nullptr; // native hook sites of the units compiled from now on (the lifter must have been given forceGuestOpcode for them)
   bool calleeSaved = false;             // false: reload everything after calls (exact); true: the game's setting
-  bool callCache = false;               // lower with LowerOptions::callCache (default: g_jitCallCache); bbr_ic_lookup/bbr_ic_units are this JIT's
-  std::map<uint64_t, uint32_t> icIndex; // call cache: image offset -> index in g_icUnits
+  bool callCache = false;               // lower with LowerOptions::callCache (default: g_jitCallCache)
 
   Lifter lifter;
   TargetSpec spec;
