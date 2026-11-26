@@ -99,6 +99,7 @@ class Pool {
         std::string e; raw_string_ostream os(e);
         if (verifyModule(*b.mod, &os)) { bbrError("variant module %u: LLVM verifier: %s", b.index, e.substr(0, 2000).c_str()); failed = true; continue; }
       }
+      applyTargetAttributes(*b.mod, job.target);
       optimizeModule(*b.mod, *tm, job.target.opt);
       std::string obj;
       if (!emitObject(*b.mod, *tm, obj)) { failed = true; continue; }

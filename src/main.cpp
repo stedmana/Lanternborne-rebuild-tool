@@ -75,6 +75,12 @@ static void usage() {
         "  --obj <file>         compile to object files (<file> for 1 shard, else <base>.NNN.o + <base>.table.o)\n"
         "  --so <file>          compile and link a shared object: Android ARM64 (NDK ld.lld) or, with --target x86_64, a PC one (clang + lld)\n"
         "  --target aarch64|x86_64   (default aarch64)     -O0 | -O1 (default) | -O2\n"
+        "  --cpu <name>, --features <+a,+b,...>   LLVM target CPU and features (default aarch64: generic, +v8.2a,+lse,+crc,+fp-armv8,+neon).\n"
+        "                       A library built for more features than the phone has dies with SIGILL: for one known phone only\n"
+        "  --tune-cpu <name>    scheduling model only (e.g. cortex-x3, cortex-a715): no instruction the default target does not have\n"
+        "  --function-sections  one section per function (needed for a link order file)\n"
+        "  --spin-hint yield|isb|none   what the guest's `pause` becomes on AArch64 (default yield)\n"
+        "  --prefetch           translate the guest's prefetch instructions to prfm (default: dropped)\n"
         "  --shards <n>         modules compiled in parallel (default 64 or more: the memory plan makes the shards smaller, then the\n"
         "                       worker count lower, until the peak fits in 60% of the available RAM; 1 for --emit-ll)\n"
         "  --plan-only          print the memory plan (jobs, shards, estimated peak) and stop\n"
@@ -227,6 +233,12 @@ static int recompRun(int argc, char** argv) {
     else if (is("-O0")) cc.target.opt = 0;
     else if (is("-O1")) cc.target.opt = 1;
     else if (is("-O2")) cc.target.opt = 2;
+    else if (is("--cpu")) cc.target.cpu = arg();
+    else if (is("--features")) cc.target.features = arg();
+    else if (is("--tune-cpu")) cc.target.tuneCpu = arg();
+    else if (is("--function-sections")) cc.target.functionSections = true;
+    else if (is("--spin-hint")) { std::string h = arg(); if (h == "yield") cc.spinHint = 0; else if (h == "isb") cc.spinHint = 1; else if (h == "none") cc.spinHint = 2; else usageExit(); }
+    else if (is("--prefetch")) cc.prefetch = true;
     else if (is("--shards")) { cc.shards = std::max(1, atoi(arg())); shardsSet = true; }
     else if (is("--granular")) { std::string g = arg(); if (g == "off") cc.granular = CompileOptions::Granular::Off; else if (g == "jumps") cc.granular = CompileOptions::Granular::Jumps; else if (g == "all") cc.granular = CompileOptions::Granular::All; else usageExit(); }
     else if (is("--granular-funcs")) cc.granularList = arg();

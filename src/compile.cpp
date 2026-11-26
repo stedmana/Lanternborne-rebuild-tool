@@ -707,6 +707,8 @@ int runCompile(const ElfImage& img, const std::vector<Func>& funcs, const Compil
   lo.storeFlagsAtCalls = opt.storeFlagsAtCalls;
   lo.calleeSaved = opt.calleeSaved;
   lo.resumeEntries = opt.resumeEntries;
+  lo.spinHint = opt.spinHint;
+  lo.prefetch = opt.prefetch;
   lo.isKnownUnit = [&starts](uint64_t v) { return std::binary_search(starts.begin(), starts.end(), v); };
   lo.dirtyCheck = opt.dirtyCheck;
   if (!hookSites.empty()) lo.hookSites = &hookSites;
@@ -738,6 +740,10 @@ int runCompile(const ElfImage& img, const std::vector<Func>& funcs, const Compil
     h.u64(funcs.size()); for (const Func& f : funcs) { h.u64(f.start); h.u64(f.end); h.u64(f.kind); }
     h.u64(nshards); h.u64(todo.size());
     h.u64(hookSites.empty() ? 0 : 1); // (with or without any hook site the lowering takes other paths: the catalog having hooks at all is global)
+    // Performance options (recomp-perf): only hashed when one differs from its default, so that default builds keep the keys of earlier tool versions.
+    if (!opt.target.tuneCpu.empty() || opt.target.functionSections || opt.spinHint != 0 || opt.prefetch) {
+      h.str("perf1"); h.str(opt.target.tuneCpu); h.u64(opt.target.functionSections | opt.prefetch << 1); h.u64((uint64_t)opt.spinHint);
+    }
   }
   const std::string optionsKey = globalKey.hex();
   // Per shard: the function range, the functions, and the hook sites (address, resume points) that lie in the code of the shard. That code is its functions plus
@@ -895,6 +901,7 @@ int runCompile(const ElfImage& img, const std::vector<Func>& funcs, const Compil
       }
       if (wantCode) {
         t = clk::now();
+        applyTargetAttributes(*mod, opt.target);
         optimizeModule(*mod, *tm, opt.target.opt);
         st.opt = since(t);
         t = clk::now();

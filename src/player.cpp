@@ -122,6 +122,8 @@ void playerUsage() {
         "  --extra-entries <file>  addresses the app reported as missing native entries: the misses log of the phone (logs/aot-misses.log) as it is.\n"
         "                     Each becomes an entry of the library; rebuild with this when the app says a native entry is missing\n"
         "  --keep-work        keep the work folder (<out>/work: the game image and the object files)\n"
+        "  --compile-arg <a>  (repeatable; developers) one more option for the compile step, after its defaults (a later option wins), e.g.\n"
+        "                     -O2, --cpu <name>, --features <list> (bb-recomp --help lists them). Without it every player gets the same build\n"
         "\n"
         "It takes a few minutes and needs about 3 GB of free disk space while it works. Then copy the game folder (or just its aot folder,\n"
         "next to eboot.bin) to the phone and choose it as the game folder in the app (Menu -> Game folder): the app imports the native\n"
@@ -182,6 +184,7 @@ int runPrepare(const std::string& game, const std::string& data, std::string& er
 int playerMain(int argc, char** argv) {
   std::string gameArg, pkgsArg, outArg = "bb-recomp-out", variantsArg, jobs, memFraction, toolArg, extraArg;
   bool keepWork = false, noVariants = false;
+  std::vector<std::string> compileArgs;  // --compile-arg: appended to the compile command (later options win, e.g. -O2 over -O1)
   std::string checkOnly;
   for (int i = 1; i < argc; ++i) {
     auto is = [&](const char* s) { return !strcmp(argv[i], s); };
@@ -195,6 +198,7 @@ int playerMain(int argc, char** argv) {
     else if (is("--extra-entries")) extraArg = arg();
     else if (is("--no-variants")) noVariants = true;
     else if (is("--keep-work")) keepWork = true;
+    else if (is("--compile-arg")) compileArgs.push_back(arg());
     else if (is("--pkg-tool")) toolArg = arg();
     else if (is("--machine")) g_machine = true;
     else if (is("--check-pkg")) checkOnly = arg();
@@ -348,6 +352,8 @@ int playerMain(int argc, char** argv) {
   if (!variantsArg.empty() || noVariants) printf("  note: this build has no variant catalog support; --variants/--no-variants ignored\n");
   (void)variantsArg; (void)noVariants;
 #endif
+  for (auto& a : compileArgs) args.push_back(a);  // after the defaults: a later option wins (-O2 over -O1)
+  if (!compileArgs.empty()) { printf("  compile options added:"); for (auto& a : compileArgs) printf(" %s", a.c_str()); printf("\n"); }
   printf("  variant catalog: %s\n", variantNote.c_str());
   fflush(stdout);
   // The compile runs with the work folder as the working directory and relative names for its objects and the .so (its

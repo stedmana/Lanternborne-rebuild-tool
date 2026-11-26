@@ -34,6 +34,9 @@ struct LowerOptions {
   bool dirtyCheck = false;       // each unit starts with `if (bbr_dirty[index]) bbr_dirty_entry(s, vaddr)` (docs/RECOMP_ABI.md, "Dirty units")
   std::function<int64_t(uint64_t)> unitIndex; // image vaddr -> index in bbr_units[] (dirtyCheck); -1: not a unit
   bool resumeEntries = false;    // every call-return block is a resume entry of its unit (docs/RECOMP_ABI.md, "Resume entries")
+  int spinHint = 0;              // what the guest `pause` becomes on AArch64: 0 = `yield` (hint #1, the default), 1 = `isb sy` (a real short delay
+                                 // on big cores, as Rust's spin_loop), 2 = nothing (an experiment)
+  bool prefetch = false;         // the guest's prefetch* instructions become `prfm` (default: dropped)
   bool hiddenUnits = true;       // hidden visibility for the unit functions (off for the in-process JIT)
   std::function<bool(uint64_t)> isKnownUnit; // image vaddr -> a unit with that entry exists (direct call)
   std::function<std::string(uint64_t)> callName; // direct-call symbol of a target (isKnownUnit must be true for it); default unitName(vaddr)

@@ -11,11 +11,15 @@ struct TargetSpec {
   bool aarch64 = true;           // false: x86-64 host (ASM test runner, PC-side checks)
   int opt = 1;                   // 0, 1 or 2
   std::string cpu, features;     // empty: defaults (aarch64: generic + v8.2a + LSE; x86-64: the host's)
+  std::string tuneCpu;           // --tune-cpu: scheduling/tuning model only ("tune-cpu" function attribute), no instruction-set change; empty: none
+  bool functionSections = false; // --function-sections: one .text.<name> section per function (for a link order file)
 };
 
 void initLlvmTargets();
 std::unique_ptr<llvm::TargetMachine> makeTargetMachine(const TargetSpec& t, bool jit = false);
 void setModuleTarget(llvm::Module& m, llvm::TargetMachine& tm);
+// Per-function target attributes from the spec (tune-cpu). Nothing when the spec has none: default builds are unchanged.
+void applyTargetAttributes(llvm::Module& m, const TargetSpec& t);
 // Per-function passes only (SROA/mem2reg, EarlyCSE, InstCombine, SimplifyCFG, GVN, DSE ...).
 void optimizeModule(llvm::Module& m, llvm::TargetMachine& tm, int level);
 // Machine code for the module as an ELF object.

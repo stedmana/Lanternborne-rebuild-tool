@@ -61,7 +61,7 @@ std::unique_ptr<TargetMachine> makeTargetMachine(const TargetSpec& t, bool jit) 
     }
   }
   TargetOptions opts;
-  opts.FunctionSections = false;
+  opts.FunctionSections = t.functionSections;
   CodeGenOptLevel ol = t.opt <= 0 ? CodeGenOptLevel::None : t.opt == 1 ? CodeGenOptLevel::Less : CodeGenOptLevel::Default;
   auto reloc = jit ? Reloc::Static : Reloc::PIC_;
   return std::unique_ptr<TargetMachine>(tg->createTargetMachine(tr, cpu, feat, opts, reloc, std::nullopt, ol, jit));
@@ -70,6 +70,12 @@ std::unique_ptr<TargetMachine> makeTargetMachine(const TargetSpec& t, bool jit) 
 void setModuleTarget(Module& m, TargetMachine& tm) {
   m.setTargetTriple(tm.getTargetTriple());
   m.setDataLayout(tm.createDataLayout());
+}
+
+void applyTargetAttributes(Module& m, const TargetSpec& t) {
+  if (t.tuneCpu.empty()) return;
+  for (Function& f : m)
+    if (!f.isDeclaration()) f.addFnAttr("tune-cpu", t.tuneCpu);
 }
 
 void optimizeModule(Module& m, TargetMachine& tm, int level) {

@@ -120,8 +120,11 @@ bool Lower::emitScalarOp(Ref node, IR::IROp_Header* op) {
   }
   case OP_PATCHABLEGUESTDATA: def(node, c64(op->C<IROp_PatchableGuestData>()->Value)); return true;
   case OP_CYCLECOUNTER: def(node, B.CreateCall(m.helper("bbr_rdtsc", I64, {}), {})); return true;
-  case OP_YIELD:
-    if (m.O.aarch64) B.CreateIntrinsic(Intrinsic::aarch64_hint, {}, {c32(1)});
+  case OP_YIELD:  // x86 `pause`; LowerOptions::spinHint (default: `yield`)
+    if (m.O.aarch64) {
+      if (m.O.spinHint == 1) B.CreateIntrinsic(Intrinsic::aarch64_isb, {}, {c32(15)});   // isb sy
+      else if (m.O.spinHint == 0) B.CreateIntrinsic(Intrinsic::aarch64_hint, {}, {c32(1)}); // yield
+    }
     return true;
 
   // ---- plain ALU (no flags)
@@ -920,7 +923,15 @@ bool Lower::emitMemOp(Ref node, IR::IROp_Header* op) {
     setVar(o->OutSrcAddress, B.CreateSelect(back, B.CreateSub(src, bytes), B.CreateAdd(src, bytes)));
     return true;
   }
-  case OP_PREFETCH: return true;
+  case OP_PREFETCH: {  // prefetcht0/t1/t2/nta, prefetchw: dropped unless LowerOptions::prefetch (a prefetch never faults, so either is correct)
+    if (!m.O.prefetch) return true;
+    auto* o = op->C<IROp_Prefetch>();
+    // llvm.prefetch(ptr, rw, locality, data): locality 3/2/1 = keep in L1/L2/L3, 0 = streaming (AArch64: PLD/PST L1KEEP, L2KEEP, L3KEEP, L1STRM)
+    const int locality = o->Stream ? 0 : std::max(1, 4 - (int)o->CacheLevel);
+    Value* p = B.CreateIntToPtr(memAddr(o->Addr, o->Offset, o->OffsetType, o->OffsetScale), Ptr);
+    B.CreateIntrinsic(Intrinsic::prefetch, {Ptr}, {p, c32(o->ForStore ? 1 : 0), c32(locality), c32(1)});
+    return true;
+  }
   default: return false;
   }
 }
