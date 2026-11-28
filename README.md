@@ -1,7 +1,23 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # Bloodborne Android Rebuild Tool
 
-> **This is Lanternborne's fork** of [ducvd89's Rebuild Tool](https://github.com/ducvd89/Bloodborne-android-rebuild-tool), used by [Lanternborne](https://github.com/stedmana/Lanternborne). The compiler is upstream's; this fork adds the variant catalog (`variants/`) with the hook sites Lanternborne's Lantern Engine fixes use. For Lanternborne, take the package from [this fork's releases](https://github.com/stedmana/Lanternborne-rebuild-tool/releases/latest); for PC builds, use upstream's tool with `--variants` and the catalog zip from those releases. The rest of this README is upstream's and describes upstream's releases. Branches: `main` is the catalog Lanternborne uses; `lantern-*` and `recomp-perf` are work branches.
+> **This is Lanternborne's fork** of [ducvd89's Rebuild Tool](https://github.com/ducvd89/Bloodborne-android-rebuild-tool), used by [Lanternborne](https://github.com/stedmana/Lanternborne). The compiler is upstream's 1.3.0, unchanged; this fork adds a variant catalog (`variants/`) with the hook sites Lanternborne's Lantern Engine fixes use. Start with **[Using it with Lanternborne](#using-it-with-lanternborne)** below; the rest of this README is upstream's guide, which still applies (where it says "Bloodborne Android app", read Lanternborne). Branches: `main` is the catalog Lanternborne uses; `lantern-*` and `recomp-perf` are work branches.
+
+## Using it with Lanternborne
+
+Lanternborne runs the game from a native-code library (`libbbaot.so`) that you build once from **your own** game files. Build it with this fork's catalog so every Lantern fix is active: the app's log then says `native hook slots on (369 sites)`. A library from upstream's catalog still runs, but each Lantern fix whose hook site is missing stays off, and the app offers a rebuild.
+
+| Where | What to download (from [this fork's releases](https://github.com/stedmana/Lanternborne-rebuild-tool/releases/latest)) | How |
+|---|---|---|
+| **On the phone** (default) | Nothing: Lanternborne 3.0.0 and newer carry this fork's Android package | In the app: **Native code needed** → **Build on this phone** (or Menu → **Native CPU** → **Rebuild on this phone**). About 6 minutes on a Snapdragon 8 Gen 2 with the charger connected; the phone gets hot. See [A. On the phone](#a-on-the-phone). |
+| **Windows** 10 (1903+) / 11 | `bb-recomp-windows-x86_64-lantern.zip` | Unzip it and run `bb-recomp.exe`, exactly as in [B. On a PC](#b-on-a-pc) (the window and the command line both use the catalog in `share/bb-recomp/variants`). |
+| **Linux** (glibc 2.35+) | `Bloodborne-Android-Rebuild-Tool-x86_64-lantern.AppImage` | `chmod +x` it and run it, as in [B. On a PC](#b-on-a-pc). |
+| **macOS** (Apple Silicon) | `bb-recomp-variants-1.3.0-lantern.1.zip`, plus upstream's macOS build of the tool | Upstream's macOS app cannot be repacked here without breaking its signature. Unzip the catalog and add `--variants <the unzipped variants folder>` to the command line (`Bloodborne Android Rebuild Tool.app/Contents/MacOS/bb-recomp --game <game folder> --out <folder> --variants <folder>`). Untested. |
+
+Then copy the result to the phone as upstream's guide says ([Step 3](#step-3-copy-to-the-phone)): the `aot/` folder next to `eboot.bin` in the game folder, and in Lanternborne choose that folder (Menu → **Game folder**), or press **Check again** in the **Native code needed** dialog.
+
+**Check it worked:** the tool prints the variants folder it used; `libbbaot.json` next to the library has `"catalog_hash": "6302e7d65402dd96"`. Verify downloads with `SHA256SUMS` from the release. **Never share the files the tool writes**: they are made from your copy of the game.
+
 
 The [Bloodborne Android port](https://github.com/ducvd89/Bloodborne-Android) runs the game only as **native ARM64 code**: the game's x86-64 code is recompiled ahead of
 time from **your own** copy of the game, once, into a file (`libbbaot.so`). This tool does that recompiling. You can run it in two places:
