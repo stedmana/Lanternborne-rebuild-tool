@@ -1,6 +1,8 @@
 <!-- SPDX-License-Identifier: GPL-3.0-or-later -->
 # Bloodborne Android Rebuild Tool
 
+> **This is Lanternborne's fork** of [ducvd89's Rebuild Tool](https://github.com/ducvd89/Bloodborne-android-rebuild-tool), used by [Lanternborne](https://github.com/stedmana/Lanternborne). The compiler is upstream's; this fork adds the variant catalog (`variants/`) with the hook sites Lanternborne's Lantern Engine fixes use. For Lanternborne, take the package from [this fork's releases](https://github.com/stedmana/Lanternborne-rebuild-tool/releases/latest); for PC builds, use upstream's tool with `--variants` and the catalog zip from those releases. The rest of this README is upstream's and describes upstream's releases. Branches: `main` is the catalog Lanternborne uses; `lantern-*` and `recomp-perf` are work branches.
+
 The [Bloodborne Android port](https://github.com/ducvd89/Bloodborne-Android) runs the game only as **native ARM64 code**: the game's x86-64 code is recompiled ahead of
 time from **your own** copy of the game, once, into a file (`libbbaot.so`). This tool does that recompiling. You can run it in two places:
 
